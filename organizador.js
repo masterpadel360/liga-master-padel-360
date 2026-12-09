@@ -302,7 +302,7 @@
     var n = p.partidos.length;
     return 'Buenas, ¿cómo están? 👋 Les escribo de la Liga Master Pádel 360.\n\n' +
       (n === 1 ? 'Tienen pendiente este partido (' + p.categoria + '):\n' : 'Tienen *' + n + ' partidos pendientes* (' + p.categoria + '):\n') +
-      p.partidos.map(function (x) { return '• Fecha ' + x.fecha + ': vs *' + x.rival + '*\n   ' + lineaContactos(x.rivalContactos); }).join('\n') + '\n\n' +
+      p.partidos.map(function (x) { return '• ' + nomFecha(x.fecha) + ': vs *' + x.rival + '*\n   ' + lineaContactos(x.rivalContactos); }).join('\n') + '\n\n' +
       (n === 1 ? 'Les dejo el contacto de sus rivales: coordinen y resérvenlo desde la app así no se atrasa más 🎾\n'
         : 'Les dejo el contacto de cada rival: coordinen y resérvenlos desde la app así no se atrasan más 🎾\n') +
       LINK_LIGA + '\n\n¡Gracias!';
@@ -590,11 +590,12 @@
     }, function (e) { fixCarga = null; throw e; });
     return fixCarga;
   }
+  function nomFecha(n) { n = Number(n); return n > 100 ? ({ 101: 'Cuartos de final', 102: 'Semifinal', 103: 'Final' })[n] || 'Playoffs' : 'Fecha ' + n; }
   function txtFecha(id) {
     var x = st.fixFechas && st.fixFechas[id]; if (!x || x.n == null) return '';
     // "Atrasado" solo si todavía no tiene resultado; si ya se jugó, solo se muestra la fecha.
     var atr = x.enJuego != null && Number(x.n) < Number(x.enJuego) && x.estado !== 'JUGADO';
-    return 'Fecha ' + x.n + (atr ? ' · atrasado' : '');
+    return nomFecha(x.n) + (atr && x.n <= 100 ? ' · atrasado' : '');
   }
   function tagFecha(r) {
     if (!r || !r.idPartido) return '';
@@ -780,7 +781,7 @@
       var lista = porFecha[n];
       var jugados = lista.filter(function (p) { return p.estado === 'JUGADO'; }).length;
       return '<details class="org-fecha"' + (Number(n) === Number(abierta) ? ' open' : '') + ' data-fecha-num="' + n + '">' +
-        '<summary><b>Fecha ' + n + '</b><span class="org-muted">' + jugados + '/' + lista.length + ' jugados</span>' + (Number(n) === Number(d.fechaEnJuego) ? '<span class="org-pill">En juego</span>' : '') + '</summary>' +
+        '<summary><b>' + nomFecha(n) + '</b><span class="org-muted">' + jugados + '/' + lista.length + ' jugados</span>' + (Number(n) === Number(d.fechaEnJuego) ? '<span class="org-pill">En juego</span>' : '') + '</summary>' +
         lista.map(filaPartido).join('') +
       '</details>';
     }).join('');
@@ -1121,7 +1122,11 @@
           '</div>';
         }).join('');
       }).join('') +
-      '<button class="rsv-btn-aprobar org-btn-full" data-org="guardar-playoffs" type="button">Guardar playoffs</button>';
+      '<button class="rsv-btn-aprobar org-btn-full" data-org="guardar-playoffs" type="button">Guardar playoffs</button>' +
+      '<div class="org-subform"><h4>Reservas de ' + esc(st.catPo) + '</h4>' +
+      '<p class="org-muted">Cuando la fase regular está cerrada: los cruces con las dos parejas se pueden reservar como cualquier partido y los partidos viejos que quedaron ya no. ' +
+      'Al cargar el resultado de un cruce, el ganador pasa solo a la ronda siguiente.</p>' +
+      '<button class="rsv-copy-btn org-btn-full" data-org="armar-playoffs" type="button">Pasar ' + esc(st.catPo) + ' a playoffs (habilitar reservas)</button></div>';
   }
   function leerEditorPlayoffs() {
     var cont = $('#orgPlayoffs');
@@ -1425,6 +1430,16 @@
     'guardar-playoffs': function (el) {
       leerEditorPlayoffs();
       conBoton(el, api('adminGuardarConfig', { valores: { playoffs_mensaje: JSON.stringify(st.po) } }), 'Playoffs guardados').catch(function () {});
+    },
+    'armar-playoffs': function (el) {
+      leerEditorPlayoffs();
+      var cat = st.catPo;
+      if (!confirm('¿Pasar ' + cat + ' a playoffs?\n\nSe habilitan para reservar los cruces que ya tienen las dos parejas. Los partidos de la fase regular que quedaron sin jugar ya no se pueden reservar.')) return;
+      conBoton(el, api('adminGuardarConfig', { valores: { playoffs_mensaje: JSON.stringify(st.po) } })
+        .then(function () { return api('adminArmarPlayoffs', { categoria: cat }); })
+        .then(function (r) { st.resumen = null; return api('adminResumen').then(function (d) { cargarEditorPlayoffs(d.config.playoffsMensaje); return r; }); }))
+        .then(function (r) { toast(cat + ' en playoffs: ' + r.creados + (r.creados === 1 ? ' cruce habilitado' : ' cruces habilitados') + ' para reservar'); })
+        .catch(function () {});
     },
     'editar-sponsor': function (el) {
       var s = JSON.parse(el.closest('[data-sponsor]').getAttribute('data-sponsor'));

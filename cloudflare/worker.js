@@ -36,6 +36,12 @@ const TZ_OFFSET_MS = -3 * 60 * 60 * 1000; // Córdoba: UTC-3 todo el año
 const NOMBRES_DIA = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 const PENDIENTE = 'PENDIENTE';
 const JUGADO = 'JUGADO';
+// Playoffs: sus partidos van en la misma tabla, con "fecha" 101 (cuartos), 102 (semis) y 103 (final).
+// No cuentan para la tabla ni para atrasados. Cuando una categoría pasa a playoffs, su fecha en juego
+// queda en 103 y solo se pueden reservar los cruces de playoffs (no los partidos viejos que quedaron).
+const PO_BASE = 100;
+const PO_FECHA = { c: 101, s: 102, f: 103 };
+const esPO = (f) => Number(f) > PO_BASE;
 const EST = {
   PENDIENTE_APROBACION: 'PENDIENTE_APROBACION',
   RESERVADO: 'RESERVADO',
@@ -423,7 +429,7 @@ async function aPosiciones(c) {
   const cat = txt(c.datos.categoria);
   const [parejas, jugados] = await Promise.all([
     todos(c.db, "SELECT * FROM parejas WHERE categoria = ? AND estado = 'ACTIVA'", cat),
-    todos(c.db, 'SELECT * FROM partidos WHERE categoria = ? AND estado = ?', cat, JUGADO),
+    todos(c.db, 'SELECT * FROM partidos WHERE categoria = ? AND estado = ? AND fecha <= ?', cat, JUGADO, PO_BASE),
   ]);
   return calcularPosiciones(parejas, jugados);
 }
@@ -431,12 +437,13 @@ async function aFixture(c) {
   const cat = txt(c.datos.categoria);
   const [{ filas, mapa }, partidos, categoria, reservados] = await Promise.all([
     mapaParejas(c.db, cat),
-    todos(c.db, 'SELECT * FROM partidos WHERE categoria = ? ORDER BY fecha, id', cat),
+    todos(c.db, 'SELECT * FROM partidos WHERE categoria = ? AND fecha <= ? ORDER BY fecha, id', cat, PO_BASE),
     uno(c.db, 'SELECT fecha_en_juego FROM categorias WHERE nombre = ?', cat),
     todos(c.db, `SELECT DISTINCT id_partido FROM reservas WHERE categoria = ? AND ${ACTIVA_SQL}`, cat),
   ]);
   // Atrasado = de una fecha anterior a la que está en juego, sin resultado y sin reserva.
-  const fej = categoria && categoria.fecha_en_juego ? Number(categoria.fecha_en_juego) : 0;
+  const fej0 = categoria && categoria.fecha_en_juego ? Number(categoria.fecha_en_juego) : 0;
+  const fej = esPO(fej0) ? 0 : fej0; // en playoffs ya no hay atrasados de la fase regular
   const conReserva = new Set(reservados.map((r) => r.id_partido));
   const activas = filas.filter((p) => p.estado === 'ACTIVA');
   const porFecha = new Map();
@@ -467,7 +474,7 @@ async function aResultados(c) {
   const cat = txt(c.datos.categoria);
   const [{ mapa }, jugados] = await Promise.all([
     mapaParejas(c.db, cat),
-    todos(c.db, 'SELECT * FROM partidos WHERE categoria = ? AND estado = ? ORDER BY fecha DESC, id', cat, JUGADO),
+    todos(c.db, 'SELECT * FROM partidos WHERE categoria = ? AND estado = ? AND fecha <= ? ORDER BY fecha DESC, id', cat, JUGADO, PO_BASE),
   ]);
   return jugados.map((p) => {
     const parejaA = nombreLado(mapa, p.pareja_a_id, p.pareja_a_txt);
@@ -569,11 +576,11 @@ async function aPartidosDisponibles(c) {
   const [{ mapa }, partidos] = await Promise.all([
     mapaParejas(c.db, cat),
     todos(c.db, `SELECT p.* FROM partidos p
-      WHERE p.categoria = ? AND p.estado = ? AND p.fecha <= ?
+      WHERE p.categoria = ? AND p.estado = ? AND p.fecha <= ? AND p.fecha >= ?
         AND NOT EXISTS (SELECT 1 FROM reservas r WHERE r.id_partido = p.id AND r.rechazada_ts IS NULL AND r.cancelada_ts IS NULL)
         AND NOT EXISTS (SELECT 1 FROM retenciones t WHERE t.id_partido = p.id AND t.creada_ts > ? AND t.id <> ?)
         AND NOT EXISTS (SELECT 1 FROM parejas x WHERE x.id IN (p.pareja_a_id, p.pareja_b_id) AND x.estado = 'BAJA')
-      ORDER BY p.fecha, p.id`, cat, PENDIENTE, categoria.fecha_en_juego, corte, propia),
+      ORDER BY p.fecha, p.id`, cat, PENDIENTE, categoria.fecha_en_juego, esPO(categoria.fecha_en_juego) ? PO_BASE + 1 : 0, corte, propia),
   ]);
   return partidos.map((p) => ({
     idPartido: p.id, fecha: p.fecha,
@@ -608,6 +615,7 @@ async function aRetenerTurno(c) {
   if (partido.estado !== PENDIENTE) falla('Ese partido ya no está pendiente de jugarse.');
   const categoria = await uno(c.db, 'SELECT fecha_en_juego FROM categorias WHERE nombre = ?', partido.categoria);
   if (!categoria || categoria.fecha_en_juego === null || partido.fecha > categoria.fecha_en_juego) falla('Ese partido todavía no está habilitado para reservar.');
+  if (esPO(categoria.fecha_en_juego) && !esPO(partido.fecha)) falla('La fase regular de ' + partido.categoria + ' ya terminó: ahora se juegan los playoffs.');
 
   const ahora = Date.now();
   const corte = ahora - cfg.retencionMinutos * 60000;
@@ -926,9 +934,9 @@ async function aAdminResumen(c) {
     uno(c.db, 'SELECT COUNT(*) AS n FROM reservas WHERE aprobada_ts IS NOT NULL AND rechazada_ts IS NULL AND cancelada_ts IS NULL AND fecha >= ?', hoy),
     todos(c.db, `SELECT c.nombre, c.orden, c.fecha_en_juego,
         (SELECT COUNT(*) FROM parejas p WHERE p.categoria = c.nombre AND p.estado = 'ACTIVA') AS parejas_activas,
-        (SELECT COUNT(*) FROM partidos t WHERE t.categoria = c.nombre) AS partidos,
-        (SELECT COUNT(*) FROM partidos t WHERE t.categoria = c.nombre AND t.estado = 'JUGADO') AS jugados,
-        (SELECT COALESCE(MAX(fecha), 0) FROM partidos t WHERE t.categoria = c.nombre) AS ultima_fecha
+        (SELECT COUNT(*) FROM partidos t WHERE t.categoria = c.nombre AND t.fecha <= ${PO_BASE}) AS partidos,
+        (SELECT COUNT(*) FROM partidos t WHERE t.categoria = c.nombre AND t.fecha <= ${PO_BASE} AND t.estado = 'JUGADO') AS jugados,
+        (SELECT COALESCE(MAX(fecha), 0) FROM partidos t WHERE t.categoria = c.nombre AND t.fecha <= ${PO_BASE}) AS ultima_fecha
       FROM categorias c ORDER BY c.orden, c.nombre`),
     leerConfig(c.db),
   ]);
@@ -1128,7 +1136,96 @@ async function aAdminGuardarResultado(c) {
   if (!p) falla('No se encontró ese partido.');
   const r = resolverResultado(c.datos.set1, c.datos.set2, c.datos.set3, p.pareja_a_id, p.pareja_b_id);
   await ejecutar(c.db, 'UPDATE partidos SET set1 = ?, set2 = ?, set3 = ?, ganador_id = ?, estado = ?, wo = 0 WHERE id = ?', r.set1, r.set2, r.set3, r.ganadorId, r.estado, id);
+  // Partido de playoffs: el ganador pasa solo a la ronda siguiente (y se habilita ese cruce para reservar).
+  if (esPO(p.fecha)) await avanzarLlave(c.db, p.categoria);
   return { idPartido: id, ...r, wo: false };
+}
+
+// ---------- Playoffs reservables ----------
+// La llave (quién juega cada cruce y resultados) vive en la config "playoffs_mensaje" (JSON que carga el organizador).
+// Cada cruce con las dos parejas definidas se crea como partido (id "PO-<categoría>-<cruce>") para poder reservarlo.
+const PO_SIG = { 6: { c1: ['s2', 'b'], c2: ['s1', 'b'], s1: ['f', 'a'], s2: ['f', 'b'] }, 4: { s1: ['f', 'a'], s2: ['f', 'b'] } };
+const PO_CRUCES = { 6: ['c1', 'c2', 's1', 's2', 'f'], 4: ['s1', 's2', 'f'] };
+const idPO = (cat, k) => 'PO-' + sinAcentos(cat).replace(/[^a-z0-9]+/g, '') + '-' + k;
+async function leerLlave(db) {
+  const cfg = await leerConfig(db);
+  let o = null; try { o = JSON.parse(cfg.playoffsMensaje || ''); } catch (e) {}
+  return o && o.playoffs ? o : { playoffs: 1, aviso: '', cats: {} };
+}
+async function guardarLlave(db, o) {
+  await ejecutar(db, "INSERT INTO config (clave, valor) VALUES ('playoffs_mensaje', ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor", JSON.stringify(o));
+}
+// Pone los ganadores de lo ya jugado, los pasa a la ronda siguiente y crea los partidos que quedaron definidos.
+async function avanzarLlave(db, cat) {
+  const llave = await leerLlave(db);
+  const lc = llave.cats && llave.cats[cat];
+  if (!lc) return { creados: 0 };
+  const formato = Number(lc.formato) === 4 ? 4 : 6;
+  lc.partidos = lc.partidos || {};
+  const parejas = await todos(db, "SELECT * FROM parejas WHERE categoria = ? AND estado = 'ACTIVA'", cat);
+  const porNombre = {}; for (const p of parejas) porNombre[sinAcentos(nombrePareja(p))] = p;
+  const idDe = (n) => { const p = porNombre[sinAcentos(n)]; return p ? p.id : ''; };
+  const ya = {}; for (const p of await todos(db, 'SELECT * FROM partidos WHERE categoria = ? AND fecha > ?', cat, PO_BASE)) ya[p.id] = p;
+  let creados = 0;
+  for (const k of PO_CRUCES[formato]) {
+    const x = lc.partidos[k] = lc.partidos[k] || {};
+    const id = idPO(cat, k), p = ya[id];
+    // Resultado cargado en el partido: la llave lo muestra y el ganador sigue.
+    if (p && p.estado === JUGADO) {
+      x.res = [p.set1, p.set2, p.set3].filter(Boolean).join(' ');
+      x.gana = p.ganador_id === p.pareja_a_id ? 'a' : 'b';
+      const sig = PO_SIG[formato][k];
+      if (sig) {
+        const nx = lc.partidos[sig[0]] = lc.partidos[sig[0]] || {};
+        const ganador = x.gana === 'a' ? x.a : x.b;
+        const pSig = ya[idPO(cat, sig[0])];
+        if (nx[sig[1]] !== ganador && !(pSig && pSig.estado === JUGADO)) {
+          nx[sig[1]] = ganador;
+          if (pSig) await ejecutar(db, `UPDATE partidos SET ${sig[1] === 'a' ? 'pareja_a_id = ?, pareja_a_txt = ?' : 'pareja_b_id = ?, pareja_b_txt = ?'} WHERE id = ?`, idDe(ganador), ganador, pSig.id);
+        }
+      }
+    }
+  }
+  // Crear los cruces que ya tienen las dos parejas.
+  for (const k of PO_CRUCES[formato]) {
+    const x = lc.partidos[k], id = idPO(cat, k);
+    if (ya[id] || !x || !x.a || !x.b) continue;
+    const a = idDe(x.a), b = idDe(x.b);
+    if (!a || !b) continue;
+    await ejecutar(db, 'INSERT INTO partidos (id, categoria, fecha, pareja_a_id, pareja_b_id, pareja_a_txt, pareja_b_txt, estado) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      id, cat, PO_FECHA[k[0]], a, b, x.a, x.b, PENDIENTE);
+    creados++;
+  }
+  await guardarLlave(db, llave);
+  return { creados };
+}
+// El organizador pasa una categoría a playoffs: se crean los cruces definidos y solo esos se pueden reservar.
+async function aAdminArmarPlayoffs(c) {
+  await exigirAdmin(c);
+  const cat = txt(c.datos.categoria);
+  if (!(await uno(c.db, 'SELECT 1 FROM categorias WHERE nombre = ?', cat))) falla('No existe la categoría "' + cat + '".');
+  const llave = await leerLlave(c.db);
+  const lc = llave.cats && llave.cats[cat];
+  if (!lc || !Object.values(lc.partidos || {}).some((x) => x && x.a && x.b)) falla('Primero cargá en la llave de ' + cat + ' al menos un cruce con las dos parejas y guardá los playoffs.');
+  // Nombres que no coinciden con ninguna pareja activa: se avisa para corregirlos.
+  const parejas = await todos(c.db, "SELECT * FROM parejas WHERE categoria = ? AND estado = 'ACTIVA'", cat);
+  const nombres = new Set(parejas.map((p) => sinAcentos(nombrePareja(p))));
+  const malos = [];
+  for (const x of Object.values(lc.partidos || {})) for (const n of [x && x.a, x && x.b]) if (n && !nombres.has(sinAcentos(n))) malos.push(n);
+  if (malos.length) falla('Estos nombres no coinciden con ninguna pareja de ' + cat + ': ' + [...new Set(malos)].join(', ') + '. Elegilos de la lista en la llave.');
+  const r = await avanzarLlave(c.db, cat);
+  await ejecutar(c.db, 'UPDATE categorias SET fecha_en_juego = ? WHERE nombre = ?', PO_FECHA.f, cat);
+  return { categoria: cat, creados: r.creados };
+}
+// Volver atrás: la categoría vuelve a la fase regular (los cruces creados que no se reservaron ni jugaron se borran).
+async function aAdminSalirPlayoffs(c) {
+  await exigirAdmin(c);
+  const cat = txt(c.datos.categoria);
+  const fecha = Number(c.datos.fecha);
+  if (!Number.isInteger(fecha) || fecha < 1 || fecha > PO_BASE) falla('Decí a qué fecha de la fase regular vuelve.');
+  await ejecutar(c.db, `DELETE FROM partidos WHERE categoria = ? AND fecha > ? AND estado = ? AND NOT EXISTS (SELECT 1 FROM reservas r WHERE r.id_partido = partidos.id AND ${ACTIVA_SQL})`, cat, PO_BASE, PENDIENTE);
+  await ejecutar(c.db, 'UPDATE categorias SET fecha_en_juego = ? WHERE nombre = ?', fecha, cat);
+  return { categoria: cat, fechaEnJuego: fecha };
 }
 async function aAdminFechaEnJuego(c) {
   await exigirAdmin(c);
@@ -1143,7 +1240,8 @@ async function aAdminFechaEnJuegoTodas(c) {
   await exigirAdmin(c);
   const v = Number(c.datos.fecha);
   if (!Number.isInteger(v) || v < 1) falla('La fecha en juego tiene que ser un número (1, 2, 3...).');
-  await ejecutar(c.db, 'UPDATE categorias SET fecha_en_juego = ?', v);
+  // Las categorías que ya están en playoffs no se tocan.
+  await ejecutar(c.db, `UPDATE categorias SET fecha_en_juego = ? WHERE fecha_en_juego IS NULL OR fecha_en_juego <= ${PO_BASE}`, v);
   return { fechaEnJuego: v };
 }
 // ---------- Teléfonos de las parejas ----------
@@ -1320,7 +1418,7 @@ async function aAdminAtrasados(c) {
   await exigirAdmin(c);
   const ahora = Date.now();
   const atrasadosSql = `FROM partidos p JOIN categorias k ON k.nombre = p.categoria
-    WHERE p.estado <> 'JUGADO' AND k.fecha_en_juego IS NOT NULL AND p.fecha < k.fecha_en_juego`;
+    WHERE p.estado <> 'JUGADO' AND k.fecha_en_juego IS NOT NULL AND p.fecha < k.fecha_en_juego AND k.fecha_en_juego <= ${PO_BASE}`;
   const [cats, { mapa }, partidos, reservas, avisos] = await Promise.all([
     categoriasOrdenadas(c.db),
     mapaParejas(c.db),
@@ -1955,7 +2053,7 @@ const ACCIONES = {
   // organizador
   adminLogin: aAdminLogin, adminResumen: aAdminResumen, adminReservas: aAdminReservas, listarPendientes: aListarPendientes,
   aprobarReserva: aAprobarReserva, rechazarReserva: aRechazarReserva, adminCancelarReserva: aAdminCancelarReserva, adminEliminarReserva: aAdminEliminarReserva, adminMarcarPago: aAdminMarcarPago,
-  adminAgenda: aAdminAgenda, adminPartidos: aAdminPartidos, adminGuardarResultado: aAdminGuardarResultado,
+  adminAgenda: aAdminAgenda, adminPartidos: aAdminPartidos, adminGuardarResultado: aAdminGuardarResultado, adminArmarPlayoffs: aAdminArmarPlayoffs, adminSalirPlayoffs: aAdminSalirPlayoffs,
   adminFechaEnJuego: aAdminFechaEnJuego, adminFechaEnJuegoTodas: aAdminFechaEnJuegoTodas,
   adminParejas: aAdminParejas, adminGuardarPareja: aAdminGuardarPareja, adminGuardarTelefonos: aAdminGuardarTelefonos,
   adminAtrasados: aAdminAtrasados, adminRegistrarAviso: aAdminRegistrarAviso, adminDarDeBaja: aAdminDarDeBaja, adminCrearCategoria: aAdminCrearCategoria,

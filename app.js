@@ -522,7 +522,7 @@ function pintarFechaEnJuego_() {
     var cuenta = {}, mejor = null;
     Object.keys(FECHAS_EN_JUEGO_).forEach(function (k) {
       var v = FECHAS_EN_JUEGO_[k];
-      if (!v) return;
+      if (!v || v > 100) return; // las categorías en playoffs no cuentan
       cuenta[v] = (cuenta[v] || 0) + 1;
       if (mejor === null || cuenta[v] > cuenta[mejor] || (cuenta[v] === cuenta[mejor] && v > mejor)) mejor = v;
     });
@@ -531,7 +531,7 @@ function pintarFechaEnJuego_() {
   var el = document.getElementById('hero-status');
   if (!el) return true;
   el.hidden = !n;
-  if (n) el.textContent = 'FECHA ' + n + ' EN JUEGO';
+  if (n) el.textContent = n > 100 ? 'PLAYOFFS EN JUEGO' : 'FECHA ' + n + ' EN JUEGO';
   return true;
 }
 function pintarNovedadesYSponsors_(novedades, sponsors) {
@@ -713,7 +713,7 @@ function renderFixture_(datos) {
     var atr = atrasadas.some(function (x) { return x.numero === f.numero; });
     return '<button class="chip' + (f.numero === sel ? ' active' : '') + (atr ? ' has-atrasado' : '') + '" data-fecha="' + f.numero + '">Fecha ' + f.numero + '</button>';
   }).join('');
-  var fecha = datos.fechas.filter(function (f) { return f.numero === sel; })[0] || datos.fechas[0];
+  var fecha = datos.fechas.filter(function (f) { return f.numero === sel; })[0] || (sel > 100 ? datos.fechas[datos.fechas.length - 1] : datos.fechas[0]);
   // Nota: acá NO se muestran horario ni cancha porque PARTIDOS no trae
   // esos datos hoy. Apenas existan en la planilla, se agregan sin tocar
   // el resto de la tarjeta.
@@ -1405,7 +1405,9 @@ function reservarCargarCruces_() {
       return;
     }
     cont.innerHTML = reservaCruces_.map(function (p) {
+      var ronda = p.fecha > 100 ? ({ 101: 'Cuartos de final', 102: 'Semifinal', 103: 'Final' })[p.fecha] || 'Playoffs' : '';
       return '<button class="rsv-cruce-card" data-rsv-partido="' + esc_(p.idPartido) + '">' +
+        (ronda ? '<span class="rsv-cruce-vs" style="grid-column:1/-1;font-weight:800;letter-spacing:.08em;text-transform:uppercase">🏆 ' + ronda + '</span>' : '') +
         '<span class="rsv-cruce-pareja">' + esc_(p.parejaA) + '</span>' +
         '<span class="rsv-cruce-vs">vs</span>' +
         '<span class="rsv-cruce-pareja">' + esc_(p.parejaB) + '</span>' +
