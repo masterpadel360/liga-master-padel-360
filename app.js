@@ -642,13 +642,14 @@ function renderPosiciones_(filas) {
       '<button class="standing-main" data-toggle-row>' +
         '<span class="standing-rank' + rankClass + '">' + f.pos + '</span>' +
         '<span class="standing-pareja">' + esc_(f.pareja) + '</span>' +
-        '<span class="standing-num">' + f.pj + '</span><span class="standing-num">' + f.pg + '</span><span class="standing-num">' + f.pp + '</span>' +
+        '<span class="standing-num">' + f.pj + '</span><span class="standing-num">' + (f.difSets > 0 ? '+' : '') + f.difSets + '</span><span class="standing-num">' + (f.difGames > 0 ? '+' : '') + f.difGames + '</span>' +
         '<span class="standing-pts">' + f.pts + '</span>' +
       '</button>' +
       '<div class="standing-detail"><div class="standing-detail-inner">' +
         '<div><span class="v">' + f.setsFavor + '–' + f.setsContra + '</span><span class="l">Sets</span></div>' +
         '<div><span class="v">' + (f.difSets > 0 ? '+' : '') + f.difSets + '</span><span class="l">Dif. sets</span></div>' +
         '<div><span class="v">' + f.gamesFavor + '–' + f.gamesContra + '</span><span class="l">Games</span></div>' +
+        '<div><span class="v">' + f.pg + '–' + f.pp + '</span><span class="l">Ganados–perdidos</span></div>' +
       '</div></div>' +
     '</div>';
   }).join('');

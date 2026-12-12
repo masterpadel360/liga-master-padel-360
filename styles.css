@@ -320,7 +320,7 @@ h1,h2{margin:0;font-family:'Barlow Condensed',sans-serif}
    abajo compensa ese espacio para que las dos grillas arranquen en el
    mismo píxel. */
 .standings-head, .standing-main{
-  display:grid;grid-template-columns:26px 1fr 24px 24px 24px 34px;gap:3px;
+  display:grid;grid-template-columns:26px 1fr 22px 30px 34px 30px;gap:3px;
 }
 .standings-head{
   padding:0 12px;border:1px solid transparent;
@@ -355,7 +355,7 @@ h1,h2{margin:0;font-family:'Barlow Condensed',sans-serif}
   max-height:0;overflow:hidden;transition:max-height .2s ease;border-top:1px solid transparent;
 }
 .standing-row.open .standing-detail{max-height:90px;border-top-color:var(--border)}
-.standing-detail-inner{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;padding:11px 12px;text-align:center}
+.standing-detail-inner{display:grid;grid-template-columns:repeat(4,1fr);gap:2px;padding:11px 12px;text-align:center}
 .standing-detail-inner div{display:flex;flex-direction:column;gap:2px}
 .standing-detail-inner .v{font-family:'IBM Plex Mono',monospace;font-weight:600;font-size:.86rem;color:var(--text)}
 .standing-detail-inner .l{font-size:.6rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:.04em}
